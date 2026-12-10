@@ -17,6 +17,7 @@ import com.sokolovskiy.party.games.insider.InsiderModule
 import com.sokolovskiy.party.games.liar.LiarModule
 import com.sokolovskiy.party.games.pizza.PizzaModule
 import com.sokolovskiy.party.games.speech.SpeechModule
+import com.sokolovskiy.party.games.umm.UmmModule
 import com.sokolovskiy.party.games.wavelength.WavelengthModule
 import com.sokolovskiy.party.games.words.WordsModule
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +76,7 @@ class Hub(private val context: Context) : GameEnv {
         LiarModule(),
         PizzaModule(),
         SpeechModule(),
+        UmmModule(),
     )
     override val room = Room(modules)
 
