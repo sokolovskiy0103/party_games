@@ -7,7 +7,7 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 import kotlin.random.Random
 
-class AbbrModule(private val fetcher: () -> List<News> = { Feed.fetch() }) : GameModule {
+class AbbrModule(private val fetcher: ((Vocab?) -> List<News>) = { Feed.fetch(it) }) : GameModule {
     override val id = "abbr"
     override val title = "Абревіатури"
     override val subtitle = "Картинка новини й лише перші літери заголовка — вгадай усі слова"
@@ -16,6 +16,8 @@ class AbbrModule(private val fetcher: () -> List<News> = { Feed.fetch() }) : Gam
 
     /** Built-in stories for when the phone has no internet. */
     private var bank: NewsBank? = null
+    /** Common words: fresh headlines with rarer ones are skipped. */
+    private var vocab: Vocab? = null
 
     /** Fresh stories from the feeds, and which of them were already played this evening. */
     private var live: List<News> = emptyList()
@@ -26,6 +28,7 @@ class AbbrModule(private val fetcher: () -> List<News> = { Feed.fetch() }) : Gam
 
     override fun create(env: GameEnv): GameSession {
         val b = bank ?: NewsBank.fromJson(env.asset("abbr-news.json")).also { bank = it }
+        if (vocab == null) vocab = runCatching { Vocab.fromText(env.asset("abbr-vocab.txt")) }.getOrNull()
         lateinit var s: Session
         s = Session(env) { next(b, s.useLive) }
         refresh(env)
@@ -46,7 +49,8 @@ class AbbrModule(private val fetcher: () -> List<News> = { Feed.fetch() }) : Gam
         if (fetching || (live.isNotEmpty() && now - fetchedAt < STALE_MS)) return
         fetching = true
         thread(name = "abbr-feed", isDaemon = true) {
-            val got = runCatching(fetcher).getOrDefault(emptyList())
+            val v = vocab
+            val got = runCatching { fetcher(v) }.getOrDefault(emptyList())
             env.locked {
                 fetching = false
                 fetchFailed = got.isEmpty()
@@ -66,7 +70,7 @@ class AbbrModule(private val fetcher: () -> List<News> = { Feed.fetch() }) : Gam
 
         override fun handle(pid: String?, isHost: Boolean, msg: JSONObject, now: Long) {
             when (msg.optString("t")) {
-                "guess" -> pid?.let { game.guess(it, msg.optString("text")) }
+                "answer" -> pid?.let { game.answer(it, msg.optString("text")) }
                 "hint" -> pid?.let { game.hint(it, msg.optInt("i", -1)) }
                 "giveUp" -> pid?.let { game.giveUp(it) }
             }
@@ -77,8 +81,6 @@ class AbbrModule(private val fetcher: () -> List<News> = { Feed.fetch() }) : Gam
                 "refresh" -> { fetchedAt = 0L; refresh(env) }
                 "start" -> { refresh(env); game.startGame(now) }
                 "reveal" -> game.forceReveal(true)
-                "judge" -> game.judge(true, msg.optString("pid"), msg.optInt("i", -1), msg.optBoolean("ok"))
-                "unjudge" -> game.unjudge(true, msg.optString("pid"), msg.optInt("i", -1))
                 "next" -> { refresh(env); game.next(true, now) }
                 "abort" -> game.abort()
                 "newGame" -> game.newGame()

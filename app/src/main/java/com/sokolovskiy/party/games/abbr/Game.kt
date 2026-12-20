@@ -2,47 +2,44 @@ package com.sokolovskiy.party.games.abbr
 
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.random.Random
 
 /**
  * Pure game logic for «Абревіатури». Not thread-safe: the server guards it with a lock.
  *
- * A typed word close to a word of the headline but not the same (a typo, another ending) opens nothing: it is kept
- * as a claim, and once the headline is revealed the host may accept it — the word then scores its letters (no bonus).
+ * Every round everybody gets the same news picture and its headline as first letters only («К — г с Р: 5 н р…»).
+ * Each player writes the whole headline as one answer and may change it until the round ends; nobody learns
+ * anything about it before the reveal. A player stuck on a word may open it whole for [HINT_COST] points
+ * (the score may go below zero); an opened word scores nothing.
  *
- * Every round everybody gets the same news picture and its headline as first letters only («Т С з н а…»). Each player
- * solves it on their own: a typed word that matches a word of the headline opens it for that player and scores
- * [POINTS_PER_LETTER] per letter, plus [FIRST_BONUS] to whoever guessed it first (with two or more players).
- * A player may open the next letter of a word for [LETTER_COST] points (the score may go below zero); a word opened to
- * the end this way scores nothing. The round ends when everybody has solved the headline or given up, when time runs
- * out, or when the host reveals it. After [rounds] rounds the highest score wins. Works for a single player too.
+ * At the reveal the answer is lined up with the headline word by word, in order ([align]); every word it gets right
+ * scores [POINTS_PER_LETTER] per letter — typos and other endings count ([Headline.matches]). Getting every word
+ * without hints adds [FULL_BONUS]. The round ends when everybody has answered or given up, when time runs out, or when
+ * the host reveals it. After [rounds] rounds the highest score wins. Works for a single player too.
  *
  * Flow: LOBBY -> ROUND -> REVEAL -> ROUND … -> OVER.
  */
-class Game(private val source: () -> News, private val random: Random = Random.Default) {
+class Game(private val source: () -> News) {
     enum class Phase { LOBBY, ROUND, REVEAL, OVER }
 
     class Player(val id: String, var name: String, val joinOrder: Int) {
         var connected = false
         var score = 0
+        /** Words guessed over the game. */
         var words = 0
+        /** Headlines guessed in full. */
+        var full = 0
     }
 
-    /** One player's progress on this round's headline. */
+    /** One player's round: the words they opened with hints, their answer, and (after the reveal) what it scored. */
     private class Sheet(n: Int) {
-        val solved = BooleanArray(n)
-        /** Letters shown of each word (the first is always shown). */
-        val shown = IntArray(n) { 1 }
+        val opened = BooleanArray(n)
+        var answer: String? = null
         var gaveUp = false
+        var hintCost = 0
+        val matched = BooleanArray(n)
         var gain = 0
-        var lastGuess: String? = null
-        var lastHits = 0
-        var lastNear = 0
-        /** Near misses: word index -> what the player typed. */
-        val claims = LinkedHashMap<Int, String>()
-        /** Claims the host has accepted / turned down. */
-        val accepted = HashSet<Int>()
-        val rejected = HashSet<Int>()
+        var full = false
+        val finished get() = answer != null || gaveUp
     }
 
     val players = LinkedHashMap<String, Player>()
@@ -54,8 +51,6 @@ class Game(private val source: () -> News, private val random: Random = Random.D
     var headline: Headline? = null; private set
     var deadline = 0L; private set
     private val sheets = HashMap<String, Sheet>()
-    /** Who opened each word first (by guessing), for the reveal. */
-    private val firstBy = HashMap<Int, String>()
     var notice: String? = null; private set
     private var nextOrder = 0
 
@@ -92,7 +87,7 @@ class Game(private val source: () -> News, private val random: Random = Random.D
 
     fun startGame(now: Long): Boolean {
         if (!idle() || players.isEmpty()) return false
-        players.values.forEach { it.score = 0; it.words = 0 }
+        players.values.forEach { it.score = 0; it.words = 0; it.full = 0 }
         round = 0
         notice = null
         nextRound(now)
@@ -105,76 +100,44 @@ class Game(private val source: () -> News, private val random: Random = Random.D
         val n = source()
         news = n
         headline = Headline.parse(n.title)
-        sheets.clear(); firstBy.clear()
+        sheets.clear()
         for (id in players.keys) sheets[id] = newSheet()
         round++
         deadline = if (seconds > 0) now + seconds * 1000L else 0L
         phase = Phase.ROUND
     }
 
-    private fun open(sheet: Sheet, i: Int): Boolean {
-        val w = headline!!.words[i]
-        return w.free || sheet.solved[i]
-    }
+    private fun allFinished() = sheets.isNotEmpty() && players.keys.all { id -> sheets[id]?.finished ?: true }
 
-    private fun finished(s: Sheet): Boolean = s.gaveUp || headline!!.words.indices.all { open(s, it) }
-
-    private fun allFinished() = sheets.isNotEmpty() && players.keys.all { id -> sheets[id]?.let(::finished) ?: true }
-
-    /** A player's guess: one or several words; every unopened word of the headline they match is opened. */
-    fun guess(pid: String, text: String): Int {
-        if (phase != Phase.ROUND) return 0
-        val s = sheets[pid] ?: return 0
-        val p = players[pid] ?: return 0
-        if (finished(s)) return 0
-        val h = headline!!
-        var hits = 0
-        var near = 0
-        for (t in Headline.tokens(text).take(MAX_TOKENS)) {
-            var hit = false
-            for ((i, w) in h.words.withIndex()) {
-                if (open(s, i) || !Headline.matches(t, w)) continue
-                hit = true
-                s.solved[i] = true
-                var pts = POINTS_PER_LETTER * w.letters.size
-                if (players.size > 1 && i !in firstBy) { pts += FIRST_BONUS; firstBy[i] = pid }
-                firstBy.putIfAbsent(i, pid)   // solo: still remembered for the reveal
-                p.score += pts; s.gain += pts; p.words++
-                hits++
-                s.claims.remove(i)
-            }
-            if (hit || h.words.any { Headline.norm(it.text) == Headline.norm(t) }) continue
-            // not a word of the headline: is it a near miss of a word still closed?
-            h.words.indices.filter { !open(s, it) }
-                .mapNotNull { i -> Headline.near(t, h.words[i])?.let { i to it } }
-                .minByOrNull { it.second }
-                ?.let { (i, _) -> s.claims[i] = t.take(40); near++ }
-        }
-        s.lastGuess = text.trim().take(80)
-        s.lastHits = hits
-        s.lastNear = near
+    /** A player's answer: the whole headline as they think it goes. Can be changed until the reveal. */
+    fun answer(pid: String, text: String): Boolean {
+        if (phase != Phase.ROUND) return false
+        val s = sheets[pid] ?: return false
+        val t = text.trim().replace(Regex("\\s+"), " ").take(MAX_ANSWER)
+        if (t.isEmpty()) return false
+        s.answer = t
+        s.gaveUp = false
         if (allFinished()) reveal()
-        return hits
+        return true
     }
 
-    /** Opens the next letter of word [i] for [pid] at [LETTER_COST]. The last letter opens the word for nothing. */
+    /** Opens word [i] whole for [pid] at [HINT_COST]; it then scores nothing. */
     fun hint(pid: String, i: Int): Boolean {
         if (phase != Phase.ROUND) return false
         val s = sheets[pid] ?: return false
         val p = players[pid] ?: return false
         val h = headline!!
-        if (i !in h.words.indices || open(s, i) || s.gaveUp) return false
-        p.score -= LETTER_COST; s.gain -= LETTER_COST
-        s.shown[i]++
-        if (s.shown[i] >= h.words[i].letters.size) { s.solved[i] = true; s.claims.remove(i) }
-        if (allFinished()) reveal()
+        if (i !in h.words.indices || h.words[i].free || s.opened[i]) return false
+        s.opened[i] = true
+        s.hintCost += HINT_COST
+        p.score -= HINT_COST
         return true
     }
 
     fun giveUp(pid: String): Boolean {
         if (phase != Phase.ROUND) return false
         val s = sheets[pid] ?: return false
-        if (s.gaveUp) return false
+        if (s.finished) return false
         s.gaveUp = true
         if (allFinished()) reveal()
         return true
@@ -187,6 +150,23 @@ class Game(private val source: () -> News, private val random: Random = Random.D
     }
 
     private fun reveal() {
+        val h = headline!!
+        for ((pid, s) in sheets) {
+            val p = players[pid] ?: continue
+            val got = s.answer?.let { align(Headline.tokens(it), h) } ?: BooleanArray(h.words.size)
+            var gain = 0
+            var all = true
+            for ((i, w) in h.words.withIndex()) {
+                if (w.free) continue
+                if (s.opened[i] || !got[i]) { all = false; continue }
+                s.matched[i] = true
+                gain += POINTS_PER_LETTER * w.letters.size
+                p.words++
+            }
+            if (all && s.answer != null) { gain += FULL_BONUS; s.full = true; p.full++ }
+            p.score += gain
+            s.gain = gain - s.hintCost
+        }
         phase = Phase.REVEAL
         deadline = 0L
     }
@@ -196,40 +176,13 @@ class Game(private val source: () -> News, private val random: Random = Random.D
         return false
     }
 
-    /** Host, after the reveal: accept (or turn down) [pid]'s near miss of word [i]. Accepting scores the word's letters. */
-    fun judge(isHost: Boolean, pid: String, i: Int, accept: Boolean): Boolean {
-        if (phase != Phase.REVEAL || !isHost) return false
-        val s = sheets[pid] ?: return false
-        val p = players[pid] ?: return false
-        if (i !in s.claims || i in s.accepted || i in s.rejected) return false
-        if (accept) {
-            val pts = POINTS_PER_LETTER * headline!!.words[i].letters.size
-            s.accepted += i; s.solved[i] = true
-            p.score += pts; s.gain += pts; p.words++
-        } else s.rejected += i
-        return true
-    }
-
-    /** Host, after the reveal: take back a decision on a claim. */
-    fun unjudge(isHost: Boolean, pid: String, i: Int): Boolean {
-        if (phase != Phase.REVEAL || !isHost) return false
-        val s = sheets[pid] ?: return false
-        val p = players[pid] ?: return false
-        if (s.rejected.remove(i)) return true
-        if (!s.accepted.remove(i)) return false
-        val pts = POINTS_PER_LETTER * headline!!.words[i].letters.size
-        s.solved[i] = false
-        p.score -= pts; s.gain -= pts; p.words--
-        return true
-    }
-
     /** Host: REVEAL -> next round, or OVER after the last one. */
     fun next(isHost: Boolean, now: Long): Boolean {
         if (phase != Phase.REVEAL || !isHost) return false
         if (round >= rounds) {
             phase = Phase.OVER
             news = null; headline = null
-            sheets.clear(); firstBy.clear()
+            sheets.clear()
         } else nextRound(now)
         return true
     }
@@ -237,7 +190,7 @@ class Game(private val source: () -> News, private val random: Random = Random.D
     private fun cancel(msg: String) {
         phase = Phase.LOBBY
         news = null; headline = null; deadline = 0L
-        sheets.clear(); firstBy.clear()
+        sheets.clear()
         notice = msg
     }
 
@@ -247,7 +200,7 @@ class Game(private val source: () -> News, private val random: Random = Random.D
         cancel("")
         notice = null
         round = 0
-        players.values.forEach { it.score = 0; it.words = 0 }
+        players.values.forEach { it.score = 0; it.words = 0; it.full = 0 }
     }
 
     // ---------- state for clients ----------
@@ -257,7 +210,7 @@ class Game(private val source: () -> News, private val random: Random = Random.D
         o.put("phase", phase.name).put("round", round).put("rounds", rounds).put("seconds", seconds)
         o.put("now", now).put("isHost", isHost)
         o.put("roundsList", JSONArray(ROUNDS)).put("secondsList", JSONArray(SECONDS))
-        o.put("letterCost", LETTER_COST).put("perLetter", POINTS_PER_LETTER).put("firstBonus", FIRST_BONUS)
+        o.put("hintCost", HINT_COST).put("perLetter", POINTS_PER_LETTER).put("fullBonus", FULL_BONUS)
         notice?.takeIf { it.isNotEmpty() }?.let { o.put("notice", it) }
         if (deadline > 0) o.put("deadline", deadline)
 
@@ -268,17 +221,13 @@ class Game(private val source: () -> News, private val random: Random = Random.D
             o.put("img", news!!.img)
             o.put("total", h.guessable.size)
             o.put("words", JSONArray(h.words.mapIndexed { i, w ->
-                val solved = mine?.solved?.get(i) == true
-                val j = JSONObject().put("pre", w.pre).put("post", w.post)
+                val opened = mine?.opened?.get(i) == true
+                val j = JSONObject().put("pre", w.pre).put("post", w.post).put("first", w.letters.first())
                 when {
                     w.free -> j.put("text", w.text).put("free", true)
-                    reveal -> {
-                        j.put("text", w.text).put("solved", solved)
-                        firstBy[i]?.let { j.put("first", players[it]?.name ?: "") }
-                    }
-                    solved -> j.put("text", w.text).put("solved", true)
-                    // only the letters this viewer has opened: never the word or its length
-                    else -> j.put("shown", w.letters.take(mine?.shown?.get(i) ?: 1).joinToString(""))
+                    reveal -> j.put("text", w.text).put("hit", mine?.matched?.get(i) == true).put("opened", opened)
+                    // only words this viewer opened with a hint: the rest stay a first letter, length unknown
+                    opened -> j.put("text", w.text).put("opened", true)
                 }
                 j
             }))
@@ -287,33 +236,27 @@ class Game(private val source: () -> News, private val random: Random = Random.D
         o.put("players", JSONArray(players.values.sortedBy { it.joinOrder }.map { p ->
             val s = sheets[p.id]
             JSONObject().put("id", p.id).put("name", p.name).put("connected", p.connected)
-                .put("score", p.score).put("wordsTotal", p.words)
+                .put("score", p.score).put("wordsTotal", p.words).put("fullTotal", p.full)
                 .apply {
-                    if (s != null && h != null) {
-                        put("solved", h.words.indices.count { !h.words[it].free && s.solved[it] })
-                        put("finished", finished(s)).put("gaveUp", s.gaveUp)
-                        put("gain", s.gain)
+                    if (s != null) {
+                        put("answered", s.answer != null).put("gaveUp", s.gaveUp)
+                        // everybody's answer is public once the headline is
+                        if (reveal) {
+                            put("gain", s.gain).put("full", s.full)
+                            s.answer?.let { put("answer", it) }
+                            put("hits", s.matched.count { it })
+                        }
                     }
                 }
-        }))
-
-        // near misses are only shown once the headline is public
-        if (reveal && h != null) o.put("claims", JSONArray(players.values.sortedBy { it.joinOrder }.flatMap { p ->
-            val s = sheets[p.id] ?: return@flatMap emptyList<JSONObject>()
-            s.claims.map { (i, typed) ->
-                JSONObject().put("pid", p.id).put("name", p.name).put("i", i).put("typed", typed).put("word", h.words[i].text)
-                    .put("pts", POINTS_PER_LETTER * h.words[i].letters.size)
-                    .put("state", if (i in s.accepted) "ok" else if (i in s.rejected) "no" else "open")
-            }
         }))
 
         val me = viewer?.let { players[it] }
         if (me != null) {
             o.put("me", JSONObject().put("id", me.id).put("score", me.score).apply {
                 if (mine != null) {
-                    put("gain", mine.gain).put("gaveUp", mine.gaveUp).put("finished", finished(mine))
-                    mine.lastGuess?.let { put("lastGuess", it).put("lastHits", mine.lastHits).put("lastNear", mine.lastNear) }
-                    put("claims", mine.claims.size)
+                    put("gaveUp", mine.gaveUp).put("hints", mine.opened.count { it })
+                    mine.answer?.let { put("answer", it) }
+                    if (reveal) put("gain", mine.gain).put("full", mine.full)
                 }
             })
         }
@@ -324,11 +267,35 @@ class Game(private val source: () -> News, private val random: Random = Random.D
         const val DEFAULT_ROUNDS = 5
         const val DEFAULT_SECONDS = 120
         const val POINTS_PER_LETTER = 2
-        const val LETTER_COST = 3
-        const val FIRST_BONUS = 3
-        const val MAX_TOKENS = 20
+        const val HINT_COST = 5
+        const val FULL_BONUS = 10
+        const val MAX_ANSWER = 300
+
         val ROUNDS = listOf(3, 5, 7, 10)
         /** 0 — no time limit. */
         val SECONDS = listOf(60, 120, 180, 0)
+
+        /**
+         * Which words of the headline an answer gets, keeping the order: the longest run of typed words that match
+         * headline words in sequence (a missing, extra or wrong word doesn't shift the rest).
+         */
+        fun align(tokens: List<String>, h: Headline): BooleanArray {
+            val w = h.words
+            val n = tokens.size
+            val m = w.size
+            val best = Array(n + 1) { IntArray(m + 1) }
+            for (i in n - 1 downTo 0) for (j in m - 1 downTo 0) {
+                best[i][j] = maxOf(best[i + 1][j], best[i][j + 1],
+                    if (Headline.matches(tokens[i], w[j])) 1 + best[i + 1][j + 1] else 0)
+            }
+            val got = BooleanArray(m)
+            var i = 0; var j = 0
+            while (i < n && j < m) {
+                if (Headline.matches(tokens[i], w[j]) && best[i][j] == 1 + best[i + 1][j + 1]) { got[j] = true; i++; j++ }
+                else if (best[i][j] == best[i + 1][j]) i++
+                else j++
+            }
+            return got
+        }
     }
 }

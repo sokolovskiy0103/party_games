@@ -14,14 +14,16 @@ object Feed {
     val FEEDS = listOf(
         "https://tsn.ua/rss/glamur.rss",
         "https://tsn.ua/rss/full.rss",
-        "https://feeds.bbci.co.uk/ukrainian/rss.xml",
         "https://www.ukrinform.ua/rss/block-lastnews",
+        "https://rss.unian.net/site/news_ukr.rss",
     )
 
     /** Feed sections that are never light reading. */
     private val SKIP_CATEGORIES = setOf(
         "події", "політика", "війна", "зброя", "економіка", "регіони", "київ", "киев", "суспільство", "кримінал",
         "фронт", "оборона", "уряд", "бізнес", "енергетика",
+        // УНІАН names its sections in Russian
+        "война", "оружие", "политика", "финансы", "экономика", "украина", "мир", "происшествия", "криминал",
     )
 
     /** Stems of words that mark a story as grim; such headlines are left out. */
@@ -31,7 +33,7 @@ object Feed {
         "кремл", "мобіліз", "ппо", "бпла", "полон", "тцк", "трц", "теракт", "збройн", "зброя", "зброї", "військ",
         "генштаб", "санкці", "аварі", "катастроф", "пожеж", "тіло", "труп", "суд", "арешт", "затрим", "корупц",
         "хабар", "наркот", "ґвалт", "згвалт", "самогуб", "морг", "фсб", "мзс", "нато", "ворог", "агрес", "блекаут",
-        "відключен", "тривог", "евакуац", "сбу", "дтп", "розстріл", "стрілян", "вирок", "шахрай", "банкрут", "кров",
+        "відключен", "тривог", "евакуац", "сбу", "дтп", "страт", "протест", "розстріл", "стрілян", "вирок", "шахрай", "банкрут", "кров",
         // politics and money worries aren't party material either
         "трамп", "зеленськ", "залужн", "захаров", "лавров", "орбан", "венс", "конгрес", "сенат", "парламент", "рада",
         "депутат", "міністр", "президент", "вибор", "вето", "відставк", "бюджет", "нбу", "пенсі", "субсиді", "податк",
@@ -43,9 +45,9 @@ object Feed {
     class Item(val title: String, val img: String)
 
     /** Fetches every feed; a feed that fails is skipped. Blocking: call it off the room lock. */
-    fun fetch(feeds: List<String> = FEEDS, timeoutMs: Int = 7000): List<News> =
+    fun fetch(vocab: Vocab?, feeds: List<String> = FEEDS, timeoutMs: Int = 7000): List<News> =
         feeds.flatMap { url -> runCatching { parse(get(url, timeoutMs)) }.getOrDefault(emptyList()) }
-            .filter { playable(it.title) }
+            .filter { playable(it.title, vocab) }
             .distinctBy { Headline.norm(it.title) }
             .map { News(it.title, it.img) }
 
@@ -106,10 +108,10 @@ object Feed {
         .replace(Regex("\\s+"), " ").trim()
 
     const val MIN_WORDS = 4
-    const val MAX_WORDS = 11
+    const val MAX_WORDS = 9
 
-    /** A headline worth playing: Ukrainian, [MIN_WORDS]–[MAX_WORDS] words to guess, nothing grim. */
-    fun playable(title: String): Boolean {
+    /** A headline worth playing: Ukrainian, [MIN_WORDS]–[MAX_WORDS] words to guess, all of them common, nothing grim. */
+    fun playable(title: String, vocab: Vocab? = null): Boolean {
         val n = Headline.parse(title).guessable.size
         if (n !in MIN_WORDS..MAX_WORDS || title.length > 110) return false
         val letters = title.filter { it.isLetter() }
@@ -118,6 +120,7 @@ object Feed {
         if (letters.any { it in "ыэъЫЭЪёЁ" } || letters.none { it in "іїєґІЇЄҐ" }) return false
         val words = Headline.parse(title).words.map { Headline.norm(it.text) }
         if (words.any { it in RUSSIAN_WORDS }) return false
-        return words.none { w -> GRIM.any { w.startsWith(it) } }
+        if (words.any { w -> GRIM.any { w.startsWith(it) } }) return false
+        return vocab == null || Headline.parse(title).guessable.all { vocab.knows(it.text) }
     }
 }

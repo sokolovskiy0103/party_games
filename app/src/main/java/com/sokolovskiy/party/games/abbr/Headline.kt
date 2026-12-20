@@ -43,23 +43,17 @@ class Headline(val words: List<Word>) {
             .replace("'", "").replace("’", "").replace("ʼ", "").replace("`", "")
             .replace('ё', 'е').replace('ґ', 'г')
 
-        /** Does a typed word match the headline's word? Exactly, after [norm]: the form of the word matters. */
-        fun matches(typed: String, w: Word): Boolean = norm(typed) == w.key
-
         /**
-         * How far a typed word is from the headline's word, if it's close enough to be a typo or another ending
-         * («Лондони», «зірка» for «зірки»), else null. Such near misses are left for the host to accept.
+         * Does a typed word count for the headline's word? Case, apostrophes and ґ/г don't matter, and a typo or
+         * another ending is forgiven in longer words («Лондони», «зірка» for «зірки»): one letter in words of 4–6
+         * letters, two in longer ones. The first letter, which everybody sees, must be right.
          */
-        fun near(typed: String, w: Word): Int? {
+        fun matches(typed: String, w: Word): Boolean {
             val t = norm(typed)
-            if (t == w.key || w.free || t.length < 2 || w.key.any { it.isDigit() }) return null
-            val allowed = when {
-                w.key.length <= 3 -> 1
-                w.key.length <= 7 -> 2
-                else -> 3
-            }
-            val d = levenshtein(t, w.key, allowed)
-            return d.takeIf { it <= allowed && t[0] == w.key[0] || it <= 1 && w.key.length >= 4 }
+            if (t == w.key) return true
+            val k = w.key
+            if (k.length < 4 || t.isEmpty() || t[0] != k[0] || k.any { it.isDigit() }) return false
+            return levenshtein(t, k, if (k.length <= 6) 1 else 2) <= (if (k.length <= 6) 1 else 2)
         }
 
         /** Splits what a player typed into words, the same way a headline is split. */
