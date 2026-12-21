@@ -143,6 +143,19 @@ class GameTest {
         assertFalse(Feed.playable("Обертілліах: змішана естафета принесла Україні першу нагороду", vocab))   // a rare word
     }
 
+    @Test fun dailyFillerIsSkippedAndTemplatesCollapse() {
+        for (t in listOf(
+            "Яке церковне свято в Україні 20 грудня",
+            "Іменини 27 грудня: хто святкує День ангела та найкращі привітання",
+            "Гороскоп на завтра: Скорпіонам сумніви, Стрільцям відпочинок",
+            "Три знаки Зодіаку пройдуть останнє випробування Всесвіту перед Новим роком",
+            "Погода на вихідні: синоптики попередили про сильний мороз",
+            "Що приготувати 31 грудня: прості страви для святкового столу",
+        )) assertFalse(t, Feed.playable(t))
+        assertTrue(Feed.playable("Знайшли старовинну мапу зниклого міста в горах"))   // «таро» inside a word is fine
+        assertEquals(Feed.shape("Яке свято 20 грудня: традиції та прикмети"), Feed.shape("Яке свято 27 грудня: традиції та прикмети"))
+    }
+
     @Test fun bundledBankIsPlayableAndHasImages() {
         val f = File(root, "data/abbr-news.json")
         val bank = NewsBank.fromJson(f.readText())

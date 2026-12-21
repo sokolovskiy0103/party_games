@@ -37,8 +37,9 @@ class AbbrModule(private val fetcher: ((Vocab?) -> List<News>) = { Feed.fetch(it
 
     private fun next(b: NewsBank, useLive: Boolean): News {
         if (useLive) {
-            val fresh = live.filter { it.title !in usedLive }
-            if (fresh.isNotEmpty()) return fresh.random().also { usedLive += it.title }
+            // remembered by template, so tomorrow's «Яке свято …» or a reworded repeat doesn't come back
+            val fresh = live.filter { Feed.shape(it.title) !in usedLive }
+            if (fresh.isNotEmpty()) return fresh.random().also { usedLive += Feed.shape(it.title) }
         }
         return b.next(Random.Default)
     }
@@ -93,7 +94,7 @@ class AbbrModule(private val fetcher: ((Vocab?) -> List<News>) = { Feed.fetch(it
                 .put("live", useLive)
                 .put("fetching", fetching)
                 .put("failed", fetchFailed && live.isEmpty())
-                .put("fresh", live.count { it.title !in usedLive }))
+                .put("fresh", live.count { Feed.shape(it.title) !in usedLive }))
         }
 
         override fun tick(now: Long) = game.tick(now)

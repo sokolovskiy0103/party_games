@@ -27,6 +27,34 @@ object Feed {
     )
 
     /** Stems of words that mark a story as grim; such headlines are left out. */
+    /**
+     * Daily filler the feeds repeat every day with a new date: holidays, name days, horoscopes, greetings, weather,
+     * exchange rates. Matched against the lowercased headline.
+     */
+    private val ROUTINE = listOf(
+        "яке свято", "яке сьогодні свято", "церковне свято", "церковні свята", "свято сьогодні", "свята сьогодні",
+        "іменини", "день ангела", "гороскоп", "зодіак", "таро", "астролог", "нумеролог", "місячний календар",
+        "народний календар", "прикмети", "що не можна робити", "що можна і не можна", "привітання", "листівк",
+        "вірші", "погода", "прогноз погоди", "синоптик", "курс долар", "курс валют", "курс євро", "графік відключень",
+        "графіки відключень", "ціни на", "сонник", "магнітна буря", "магнітні бурі",
+    )
+    /** [ROUTINE] phrases from the start of a word: «таро» but not «старовинний». */
+    private val routineRe by lazy { Regex("(?<![\\p{L}'])(?:" + ROUTINE.joinToString("|") { Regex.escape(it) } + ")") }
+    private val MONTHS = listOf("січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня",
+        "жовтня", "листопада", "грудня")
+    /** «20 грудня», «1-го січня»: a headline tied to a date is almost always daily filler. */
+    private val DATE = Regex("\\d{1,2}(?:-?го)?\\s+(?:${MONTHS.joinToString("|")})", RegexOption.IGNORE_CASE)
+
+    /** The headline's template: its words without numbers and month names, so «Яке свято 20 грудня» and «… 27 грудня» are the same story. */
+    fun shape(title: String): String = Headline.parse(title).words.map { Headline.norm(it.text) }
+        .filter { w -> w.none { it.isDigit() } && w !in MONTHS }.joinToString(" ")
+
+    /** Daily filler (see [ROUTINE]). */
+    fun routine(title: String): Boolean {
+        val t = title.lowercase().replace('’', '\'').replace('ʼ', '\'')
+        return DATE.containsMatchIn(t) || routineRe.containsMatchIn(t)
+    }
+
     private val GRIM = listOf(
         "війн", "воєн", "фронт", "обстріл", "ракет", "дрон", "шахед", "атак", "удар", "вибух", "загин", "загибл", "помер",
         "смерт", "вбив", "убив", "вбит", "жертв", "поранен", "окупант", "окупац", "зсу", "всу", "рф", "росі", "путін",
@@ -48,7 +76,7 @@ object Feed {
     fun fetch(vocab: Vocab?, feeds: List<String> = FEEDS, timeoutMs: Int = 7000): List<News> =
         feeds.flatMap { url -> runCatching { parse(get(url, timeoutMs)) }.getOrDefault(emptyList()) }
             .filter { playable(it.title, vocab) }
-            .distinctBy { Headline.norm(it.title) }
+            .distinctBy { shape(it.title) }
             .map { News(it.title, it.img) }
 
     private fun get(url: String, timeoutMs: Int): String {
@@ -113,7 +141,7 @@ object Feed {
     /** A headline worth playing: Ukrainian, [MIN_WORDS]–[MAX_WORDS] words to guess, all of them common, nothing grim. */
     fun playable(title: String, vocab: Vocab? = null): Boolean {
         val n = Headline.parse(title).guessable.size
-        if (n !in MIN_WORDS..MAX_WORDS || title.length > 110) return false
+        if (n !in MIN_WORDS..MAX_WORDS || title.length > 110 || routine(title)) return false
         val letters = title.filter { it.isLetter() }
         if (letters.count { it in 'а'..'я' || it in 'А'..'Я' || it in "іїєґІЇЄҐ" } < letters.length * 0.7) return false
         // Ukrainian only: a letter Russian doesn't have, and none that only Russian has
