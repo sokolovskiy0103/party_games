@@ -171,7 +171,6 @@ class Game(private val topics: TopicBank, private val random: Random = Random.De
         cancel("")
         notice = null
         level = 0; lives = 0; best = 0
-        topics.reset()
     }
 
     // ---------- state for clients ----------

@@ -1,37 +1,28 @@
 package com.sokolovskiy.party.games.herd
 
+import com.sokolovskiy.party.core.Played
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import kotlin.random.Random
 
 /** Question pack: level id -> questions. */
-class QuestionBank(val levels: Map<String, List<String>>) {
-    private val used = HashSet<String>()
-
+class QuestionBank(val levels: Map<String, List<String>>, private val played: Played = Played()) {
     fun pick(allowed: Collection<String>, rnd: Random): Pair<String, String>? {
         val pool = allowed.flatMap { lvl -> levels[lvl].orEmpty().map { lvl to it } }
         if (pool.isEmpty()) return null
-        var fresh = pool.filter { it.second !in used }
-        if (fresh.isEmpty()) {
-            // every question in these levels was asked: start over
-            pool.forEach { used.remove(it.second) }
-            fresh = pool
-        }
-        val q = fresh[rnd.nextInt(fresh.size)]
-        used += q.second
-        return q
+        return played.pick(pool, rnd) { it.second }
     }
 
     companion object {
-        fun fromJson(text: String): QuestionBank {
+        fun fromJson(text: String, played: Played = Played()): QuestionBank {
             val o = JSONObject(text)
             val map = LinkedHashMap<String, List<String>>()
             for (k in o.keys()) {
                 val arr = o.getJSONArray(k)
                 map[k] = (0 until arr.length()).map { arr.getString(it) }
             }
-            return QuestionBank(map)
+            return QuestionBank(map, played)
         }
     }
 }

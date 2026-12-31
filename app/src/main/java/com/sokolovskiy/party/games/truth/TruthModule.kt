@@ -12,11 +12,11 @@ class TruthModule : GameModule {
     override val minPlayers = Game.MIN_PLAYERS
     override val emoji = "🕵️"
 
-    /** Shared across sessions so questions don't repeat when the game is reopened the same evening. */
+    /** Shared across sessions so what was asked is loaded once. */
     private var bank: QuestionBank? = null
 
     override fun create(env: GameEnv): GameSession {
-        val b = bank ?: QuestionBank.fromJson(env.asset("truth-questions.json")).also { bank = it }
+        val b = bank ?: QuestionBank.fromJson(env.asset("truth-questions.json"), env.played(id)).also { bank = it }
         return Session(Game(b), env)
     }
 

@@ -36,7 +36,7 @@ class HerdModule(context: Context, onChange: () -> Unit) : GameModule {
     }
 
     override fun create(env: GameEnv): GameSession {
-        val b = bank ?: QuestionBank.fromJson(env.asset("herd-questions.json")).also { bank = it }
+        val b = bank ?: QuestionBank.fromJson(env.asset("herd-questions.json"), env.played(id)).also { bank = it }
         return Session(Game(b), env)
     }
 

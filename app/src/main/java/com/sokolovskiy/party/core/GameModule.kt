@@ -33,6 +33,9 @@ interface GameEnv {
     /** Reads a text file from `assets/data` (word banks and other content the server keeps to itself). */
     fun asset(name: String): String
 
+    /** What was already asked from the bank [name], kept across app restarts. Load it once per bank. */
+    fun played(name: String): Played
+
     /** Runs [block] under the room lock (for code running outside a message, e.g. async jobs). */
     fun <T> locked(block: () -> T): T
 

@@ -241,6 +241,8 @@ class Hub(private val context: Context) : GameEnv {
 
     // ---------- GameEnv ----------
 
+    override fun played(name: String) = settings.played(name)
+
     override fun asset(name: String): String =
         context.assets.open("data/$name").bufferedReader().use { it.readText() }
 

@@ -163,12 +163,11 @@ class Game(private val bank: QuestionBank, private val random: Random = Random.D
         if (phase != Phase.LOBBY) cancel("Ведучий перервав гру.")
     }
 
-    /** Back to a clean lobby (scores and questions start over). */
+    /** Back to a clean lobby (scores start over; questions already asked stay asked). */
     fun newGame() {
         cancel("")
         notice = null
         players.values.forEach { it.score = 0; it.exact = 0 }
-        bank.reset()
     }
 
     // ---------- state for clients ----------
