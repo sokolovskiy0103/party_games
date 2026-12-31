@@ -30,6 +30,9 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("sfx", true)
         set(v) = prefs.edit().putBoolean("sfx", v).apply()
 
+    /** Questions already asked from a game's bank (see [Played]). */
+    fun played(name: String) = Played(prefs.getString("played.$name", null).orEmpty()) { prefs.edit().putString("played.$name", it).apply() }
+
     companion object {
         const val DEFAULT_RELAY = "https://party-games-relay.onrender.com"
     }

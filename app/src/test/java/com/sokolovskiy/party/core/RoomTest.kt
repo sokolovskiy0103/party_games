@@ -35,6 +35,7 @@ class RoomTest {
     private object Env : GameEnv {
         override val room: Room get() = error("unused")
         override fun asset(name: String) = ""
+        override fun played(name: String) = Played()
         override fun <T> locked(block: () -> T) = block()
         override fun changed() {}
     }
